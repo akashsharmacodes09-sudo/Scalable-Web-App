@@ -1,0 +1,655 @@
+import React, { useState, useEffect, createContext, useContext } from 'react';
+import { Search, Plus, Edit2, Trash2, LogOut, User, Lock, Mail } from 'lucide-react';
+
+// Auth Context
+const AuthContext = createContext(null);
+
+// Simulated Backend API (In-memory storage)
+class API {
+  constructor() {
+    this.users = [];
+    this.tasks = [];
+    this.currentUser = null;
+    
+    // Demo account
+    this.users.push({
+      id: '1',
+      email: 'demo@example.com',
+      password: this.hashPassword('demo123'),
+      name: 'Demo User',
+      createdAt: new Date().toISOString()
+    });
+  }
+
+  async signup(email, password, name) {
+    await this.delay();
+    if (this.users.find(u => u.email === email)) {
+      throw new Error('Email already exists');
+    }
+    const user = {
+      id: Date.now().toString(),
+      email,
+      password: this.hashPassword(password),
+      name,
+      createdAt: new Date().toISOString()
+    };
+    this.users.push(user);
+    return this.login(email, password);
+  }
+
+  async login(email, password) {
+    await this.delay();
+    const user = this.users.find(u => u.email === email);
+    if (!user || user.password !== this.hashPassword(password)) {
+      throw new Error('Invalid credentials');
+    }
+    const token = this.generateToken(user);
+    this.currentUser = { id: user.id, email: user.email, name: user.name, token };
+    return this.currentUser;
+  }
+
+  logout() {
+    this.currentUser = null;
+  }
+
+  getCurrentUser() {
+    return this.currentUser;
+  }
+
+  async getTasks() {
+    await this.delay();
+    this.validateAuth();
+    return this.tasks.filter(t => t.userId === this.currentUser.id);
+  }
+
+  async createTask(taskData) {
+    await this.delay();
+    this.validateAuth();
+    const task = {
+      id: Date.now().toString(),
+      userId: this.currentUser.id,
+      ...taskData,
+      createdAt: new Date().toISOString()
+    };
+    this.tasks.push(task);
+    return task;
+  }
+
+  async updateTask(id, updates) {
+    await this.delay();
+    this.validateAuth();
+    const index = this.tasks.findIndex(t => t.id === id && t.userId === this.currentUser.id);
+    if (index === -1) throw new Error('Task not found');
+    this.tasks[index] = { ...this.tasks[index], ...updates };
+    return this.tasks[index];
+  }
+
+  async deleteTask(id) {
+    await this.delay();
+    this.validateAuth();
+    this.tasks = this.tasks.filter(t => !(t.id === id && t.userId === this.currentUser.id));
+  }
+
+  async updateProfile(updates) {
+    await this.delay();
+    this.validateAuth();
+    const userIndex = this.users.findIndex(u => u.id === this.currentUser.id);
+    if (userIndex === -1) throw new Error('User not found');
+    this.users[userIndex] = { ...this.users[userIndex], ...updates };
+    this.currentUser = { ...this.currentUser, ...updates };
+    return this.currentUser;
+  }
+
+  hashPassword(password) {
+    return btoa(password + 'salt');
+  }
+
+  generateToken(user) {
+    return btoa(JSON.stringify({ id: user.id, email: user.email, exp: Date.now() + 86400000 }));
+  }
+
+  validateAuth() {
+    if (!this.currentUser) throw new Error('Unauthorized');
+  }
+
+  delay() {
+    return new Promise(resolve => setTimeout(resolve, 300));
+  }
+}
+
+const api = new API();
+
+// Auth Provider
+function AuthProvider({ children }) {
+  const [user, setUser] = useState(api.getCurrentUser());
+  const [loading, setLoading] = useState(false);
+
+  const signup = async (email, password, name) => {
+    setLoading(true);
+    try {
+      const userData = await api.signup(email, password, name);
+      setUser(userData);
+      return userData;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const login = async (email, password) => {
+    setLoading(true);
+    try {
+      const userData = await api.login(email, password);
+      setUser(userData);
+      return userData;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const logout = () => {
+    api.logout();
+    setUser(null);
+  };
+
+  const updateProfile = async (updates) => {
+    const updated = await api.updateProfile(updates);
+    setUser(updated);
+  };
+
+  return (
+    <AuthContext.Provider value={{ user, login, signup, logout, loading, updateProfile }}>
+      {children}
+    </AuthContext.Provider>
+  );
+}
+
+const useAuth = () => useContext(AuthContext);
+
+// Login/Signup Component
+function AuthForm() {
+  const [isLogin, setIsLogin] = useState(true);
+  const [formData, setFormData] = useState({ email: '', password: '', name: '' });
+  const [errors, setErrors] = useState({});
+  const [serverError, setServerError] = useState('');
+  const { login, signup, loading } = useAuth();
+
+  const validate = () => {
+    const newErrors = {};
+    if (!formData.email) newErrors.email = 'Email is required';
+    else if (!/\S+@\S+\.\S+/.test(formData.email)) newErrors.email = 'Invalid email';
+    if (!formData.password) newErrors.password = 'Password is required';
+    else if (formData.password.length < 6) newErrors.password = 'Min 6 characters';
+    if (!isLogin && !formData.name) newErrors.name = 'Name is required';
+    return newErrors;
+  };
+
+  const handleSubmit = async () => {
+    const newErrors = validate();
+    setErrors(newErrors);
+    setServerError('');
+
+    if (Object.keys(newErrors).length === 0) {
+      try {
+        if (isLogin) {
+          await login(formData.email, formData.password);
+        } else {
+          await signup(formData.email, formData.password, formData.name);
+        }
+      } catch (err) {
+        setServerError(err.message);
+      }
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center p-4">
+      <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8">
+        <div className="text-center mb-8">
+          <div className="inline-block p-3 bg-indigo-100 rounded-full mb-4">
+            <Lock className="w-8 h-8 text-indigo-600" />
+          </div>
+          <h1 className="text-3xl font-bold text-gray-800">Task Manager</h1>
+          <p className="text-gray-600 mt-2">{isLogin ? 'Welcome back!' : 'Create your account'}</p>
+        </div>
+
+        <div className="space-y-4">
+          {!isLogin && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
+              <div className="relative">
+                <User className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
+                <input
+                  type="text"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                  placeholder="John Doe"
+                />
+              </div>
+              {errors.name && <p className="text-red-500 text-sm mt-1">{errors.name}</p>}
+            </div>
+          )}
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+            <div className="relative">
+              <Mail className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
+              <input
+                type="email"
+                value={formData.email}
+                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                placeholder="you@example.com"
+              />
+            </div>
+            {errors.email && <p className="text-red-500 text-sm mt-1">{errors.email}</p>}
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Password</label>
+            <div className="relative">
+              <Lock className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
+              <input
+                type="password"
+                value={formData.password}
+                onChange={(e) => setFormData({ ...formData, password: e.target.value })}
+                className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+                placeholder="••••••••"
+              />
+            </div>
+            {errors.password && <p className="text-red-500 text-sm mt-1">{errors.password}</p>}
+          </div>
+
+          {serverError && (
+            <div className="bg-red-50 text-red-600 p-3 rounded-lg text-sm">{serverError}</div>
+          )}
+
+          <button
+            onClick={handleSubmit}
+            disabled={loading}
+            className="w-full bg-indigo-600 text-white py-2 rounded-lg hover:bg-indigo-700 transition disabled:opacity-50 font-medium"
+          >
+            {loading ? 'Processing...' : isLogin ? 'Sign In' : 'Sign Up'}
+          </button>
+        </div>
+
+        <div className="mt-6 text-center">
+          <button
+            onClick={() => {
+              setIsLogin(!isLogin);
+              setErrors({});
+              setServerError('');
+            }}
+            className="text-indigo-600 hover:underline text-sm"
+          >
+            {isLogin ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
+          </button>
+        </div>
+
+        <div className="mt-4 p-3 bg-blue-50 rounded-lg">
+          <p className="text-xs text-blue-800 text-center">
+            Demo: demo@example.com / demo123
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Dashboard Component
+function Dashboard() {
+  const { user, logout, updateProfile } = useAuth();
+  const [tasks, setTasks] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [priorityFilter, setPriorityFilter] = useState('all');
+  const [showTaskModal, setShowTaskModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [editingTask, setEditingTask] = useState(null);
+  const [taskForm, setTaskForm] = useState({ title: '', description: '', priority: 'medium', status: 'pending' });
+  const [profileForm, setProfileForm] = useState({ name: user?.name || '' });
+
+  useEffect(() => {
+    loadTasks();
+  }, []);
+
+  const loadTasks = async () => {
+    try {
+      const data = await api.getTasks();
+      setTasks(data);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateTask = async () => {
+    try {
+      const newTask = await api.createTask(taskForm);
+      setTasks([...tasks, newTask]);
+      setTaskForm({ title: '', description: '', priority: 'medium', status: 'pending' });
+      setShowTaskModal(false);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleUpdateTask = async () => {
+    try {
+      const updated = await api.updateTask(editingTask.id, taskForm);
+      setTasks(tasks.map(t => t.id === updated.id ? updated : t));
+      setEditingTask(null);
+      setShowTaskModal(false);
+      setTaskForm({ title: '', description: '', priority: 'medium', status: 'pending' });
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const handleDeleteTask = async (id) => {
+    if (confirm('Delete this task?')) {
+      try {
+        await api.deleteTask(id);
+        setTasks(tasks.filter(t => t.id !== id));
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+  };
+
+  const handleUpdateProfile = async () => {
+    try {
+      await updateProfile(profileForm);
+      setShowProfileModal(false);
+    } catch (err) {
+      alert(err.message);
+    }
+  };
+
+  const openEditModal = (task) => {
+    setEditingTask(task);
+    setTaskForm({ title: task.title, description: task.description, priority: task.priority, status: task.status });
+    setShowTaskModal(true);
+  };
+
+  const filteredTasks = tasks.filter(task => {
+    const matchesSearch = task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
+                         task.description.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesStatus = statusFilter === 'all' || task.status === statusFilter;
+    const matchesPriority = priorityFilter === 'all' || task.priority === priorityFilter;
+    return matchesSearch && matchesStatus && matchesPriority;
+  });
+
+  const stats = {
+    total: tasks.length,
+    completed: tasks.filter(t => t.status === 'completed').length,
+    pending: tasks.filter(t => t.status === 'pending').length,
+    inProgress: tasks.filter(t => t.status === 'in-progress').length
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50">
+      <header className="bg-white shadow-sm sticky top-0 z-10">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <h1 className="text-2xl font-bold text-gray-800">Task Manager</h1>
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setShowProfileModal(true)}
+              className="flex items-center gap-2 px-4 py-2 bg-gray-100 rounded-lg hover:bg-gray-200 transition"
+            >
+              <User className="w-5 h-5" />
+              <span className="font-medium">{user?.name}</span>
+            </button>
+            <button
+              onClick={logout}
+              className="flex items-center gap-2 px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600 transition"
+            >
+              <LogOut className="w-5 h-5" />
+              Logout
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-7xl mx-auto px-4 py-8">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-8">
+          {[
+            { label: 'Total Tasks', value: stats.total, color: 'bg-blue-500' },
+            { label: 'Completed', value: stats.completed, color: 'bg-green-500' },
+            { label: 'In Progress', value: stats.inProgress, color: 'bg-yellow-500' },
+            { label: 'Pending', value: stats.pending, color: 'bg-gray-500' }
+          ].map((stat, i) => (
+            <div key={i} className="bg-white p-6 rounded-xl shadow">
+              <div className={`w-12 h-12 ${stat.color} rounded-lg flex items-center justify-center mb-3`}>
+                <span className="text-white text-2xl font-bold">{stat.value}</span>
+              </div>
+              <p className="text-gray-600 font-medium">{stat.label}</p>
+            </div>
+          ))}
+        </div>
+
+        <div className="bg-white p-4 rounded-xl shadow mb-6">
+          <div className="flex flex-col md:flex-row gap-4">
+            <div className="flex-1 relative">
+              <Search className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search tasks..."
+                className="w-full pl-10 pr-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent"
+              />
+            </div>
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              className="px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">All Status</option>
+              <option value="pending">Pending</option>
+              <option value="in-progress">In Progress</option>
+              <option value="completed">Completed</option>
+            </select>
+            <select
+              value={priorityFilter}
+              onChange={(e) => setPriorityFilter(e.target.value)}
+              className="px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+            >
+              <option value="all">All Priority</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+            </select>
+            <button
+              onClick={() => {
+                setEditingTask(null);
+                setTaskForm({ title: '', description: '', priority: 'medium', status: 'pending' });
+                setShowTaskModal(true);
+              }}
+              className="flex items-center gap-2 px-6 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition"
+            >
+              <Plus className="w-5 h-5" />
+              New Task
+            </button>
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="text-center py-12">
+            <div className="animate-spin w-12 h-12 border-4 border-indigo-600 border-t-transparent rounded-full mx-auto"></div>
+          </div>
+        ) : filteredTasks.length === 0 ? (
+          <div className="text-center py-12 bg-white rounded-xl shadow">
+            <p className="text-gray-500 text-lg">No tasks found</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredTasks.map(task => (
+              <div key={task.id} className="bg-white p-6 rounded-xl shadow hover:shadow-lg transition">
+                <div className="flex items-start justify-between mb-3">
+                  <h3 className="font-semibold text-lg text-gray-800 flex-1">{task.title}</h3>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={() => openEditModal(task)}
+                      className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition"
+                    >
+                      <Edit2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteTask(task.id)}
+                      className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <p className="text-gray-600 text-sm mb-4">{task.description}</p>
+                <div className="flex gap-2">
+                  <span className={`px-3 py-1 rounded-full text-xs font-medium ${
+                    task.status === 'completed' ? 'bg-green-100 text-green-700' :
+                    task.status === 'in-progress' ? 'bg-yellow-100 text-yellow-700' :
+                    'bg-gray-100 text-gray-700'
+                  }`}>
+                    {task.status}
+                  </span>
+                  <span className={`px-3 py-1 rounded-full text-xs font-medium ${
+                    task.priority === 'high' ? 'bg-red-100 text-red-700' :
+                    task.priority === 'medium' ? 'bg-orange-100 text-orange-700' :
+                    'bg-blue-100 text-blue-700'
+                  }`}>
+                    {task.priority}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </main>
+
+      {showTaskModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6">
+            <h2 className="text-2xl font-bold mb-4">{editingTask ? 'Edit Task' : 'New Task'}</h2>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Title</label>
+                <input
+                  type="text"
+                  value={taskForm.title}
+                  onChange={(e) => setTaskForm({ ...taskForm, title: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
+                <textarea
+                  value={taskForm.description}
+                  onChange={(e) => setTaskForm({ ...taskForm, description: e.target.value })}
+                  rows="3"
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Priority</label>
+                  <select
+                    value={taskForm.priority}
+                    onChange={(e) => setTaskForm({ ...taskForm, priority: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="low">Low</option>
+                    <option value="medium">Medium</option>
+                    <option value="high">High</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Status</label>
+                  <select
+                    value={taskForm.status}
+                    onChange={(e) => setTaskForm({ ...taskForm, status: e.target.value })}
+                    className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="pending">Pending</option>
+                    <option value="in-progress">In Progress</option>
+                    <option value="completed">Completed</option>
+                  </select>
+                </div>
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={editingTask ? handleUpdateTask : handleCreateTask}
+                  className="flex-1 bg-indigo-600 text-white py-2 rounded-lg hover:bg-indigo-700 transition"
+                >
+                  {editingTask ? 'Update' : 'Create'}
+                </button>
+                <button
+                  onClick={() => {
+                    setShowTaskModal(false);
+                    setEditingTask(null);
+                  }}
+                  className="flex-1 bg-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-300 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {showProfileModal && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6">
+            <h2 className="text-2xl font-bold mb-4">Edit Profile</h2>
+            <div className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Name</label>
+                <input
+                  type="text"
+                  value={profileForm.name}
+                  onChange={(e) => setProfileForm({ ...profileForm, name: e.target.value })}
+                  className="w-full px-4 py-2 border rounded-lg focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+              <div>
+                <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
+                <input
+                  type="email"
+                  value={user?.email}
+                  disabled
+                  className="w-full px-4 py-2 border rounded-lg bg-gray-50"
+                />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <button
+                  onClick={handleUpdateProfile}
+                  className="flex-1 bg-indigo-600 text-white py-2 rounded-lg hover:bg-indigo-700 transition"
+                >
+                  Update
+                </button>
+                <button
+                  onClick={() => setShowProfileModal(false)}
+                  className="flex-1 bg-gray-200 text-gray-700 py-2 rounded-lg hover:bg-gray-300 transition"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <AuthContext.Consumer>
+        {({ user }) => user ? <Dashboard /> : <AuthForm />}
+      </AuthContext.Consumer>
+    </AuthProvider>
+  );
+}
